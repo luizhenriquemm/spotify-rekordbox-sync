@@ -114,23 +114,23 @@ def plan_playlist(
 
     for track in tracks:
         decision = cache.get_decision(track.id)
+        local = index.get(decision.content_id) if decision is not None else None
+        if decision is not None and decision.accepted and local is None:
+            # The picked track was deleted from rekordbox since. Its id can no
+            # longer be added (pyrekordbox fails on it), so match afresh: a
+            # re-imported copy of the same track is found again that way.
+            decision = None
         if decision is not None:
             # The user already ruled on this track; honour it silently.
             if decision.accepted:
-                # Resolve the remembered id back to a real track, so the UI can
-                # show which file the decision pointed at instead of an empty
-                # cell. The track may since have been removed from rekordbox.
-                local = index.get(decision.content_id)
-                candidates = (
-                    [
-                        MatchCandidate(
-                            track=local, score=1.0, reason="cached",
-                            title_score=1.0, artist_score=1.0, duration_score=1.0,
-                        )
-                    ]
-                    if local is not None
-                    else []
-                )
+                # Name the file the decision points at, so the UI shows it
+                # instead of an empty cell.
+                candidates = [
+                    MatchCandidate(
+                        track=local, score=1.0, reason="cached",
+                        title_score=1.0, artist_score=1.0, duration_score=1.0,
+                    )
+                ]
                 # The other files stay listed after the chosen one. A pick made
                 # in bulk can be the wrong version, and with nothing else shown
                 # there is no way to notice or change it.

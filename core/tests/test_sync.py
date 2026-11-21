@@ -255,6 +255,28 @@ class TestCachedAcceptKeepsCandidate:
         assert plan.tracks[0].candidates == []
 
 
+class TestCachedAcceptForDeletedTrack:
+    """A remembered pick whose rekordbox track was since deleted.
+
+    Adding that id made the sync crash inside pyrekordbox with
+    "'NoneType' object has no attribute 'ID'".
+    """
+
+    def test_is_never_queued_for_adding(self, index, cache):
+        cache.remember_decision("s5", "gone-from-library", accepted=True)
+        plan = plan_playlist(PLAYLIST, [sp("s5", "Whatever", "Nobody", 100_000)], index, cache)
+        assert plan.to_add == []
+        assert plan.tracks[0].band is not Band.ACCEPT
+        assert plan.coverage.matched == 0
+
+    def test_falls_back_to_matching(self, index, cache):
+        cache.remember_decision("s1", "gone-from-library", accepted=True)
+        plan = plan_playlist(PLAYLIST, [sp("s1", "Versace", "Migos", 195_000)], index, cache)
+        assert plan.to_add == ["rb1"]
+        assert plan.tracks[0].content_id == "rb1"
+        assert plan.tracks[0].reason != "cached"
+
+
 class TestWantlistDeduplication:
     def test_same_track_under_different_ids_is_listed_once(self, index, cache):
         from rbsync.sync import wantlist_text
