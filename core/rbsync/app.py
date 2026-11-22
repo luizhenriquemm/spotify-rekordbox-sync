@@ -14,6 +14,8 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
+import httpx
+
 from . import paths
 from .branding import default_client_id
 from .cache import Cache
@@ -69,6 +71,23 @@ class ApplyResult:
     total: int = 0
     # Tracks whose Energy/Dance/Mood My Tags were written or changed.
     tagged: int = 0
+
+
+def _spotify_error_text(exc: Exception) -> str:
+    """A one-line reason a playlist could not be read, for the UI."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        code = exc.response.status_code
+        if code == 404:
+            return (
+                "Spotify does not share this playlist with apps (it answers 404). "
+                "Playlists Spotify makes for you, like Discover Weekly, are not available."
+            )
+        if code == 429:
+            return "Spotify is rate-limiting requests. Try again in a few minutes."
+        if code >= 500:
+            return f"Spotify had a server error ({code}). Try again later."
+        return f"Spotify refused this playlist ({code})."
+    return "Could not reach Spotify. Check your internet connection and try again."
 
 
 class AppService:
@@ -312,6 +331,16 @@ class AppService:
                         log.warning("skipping %s: %s", playlist.name, exc)
                         plans.append(PlaylistPlan(playlist=playlist, error=str(exc)))
                         continue
+                    except httpx.HTTPError as exc:
+                        # An expired login fails every playlist alike: stop, so
+                        # the app asks to log in instead of listing N errors.
+                        if isinstance(exc, httpx.HTTPStatusError) and exc.response.status_code == 401:
+                            raise
+                        log.warning("skipping %s: %s", playlist.name, exc, exc_info=True)
+                        plans.append(
+                            PlaylistPlan(playlist=playlist, error=_spotify_error_text(exc))
+                        )
+                        continue
                     existing: list[str] = []
                     if folder is not None:
                         target = library.find_playlist(playlist.name, parent_id=folder.id, attribute=ATTR_PLAYLIST)
@@ -341,6 +370,12 @@ class AppService:
         The safety gate runs first and raises rather than proceeding: refusing
         to write is always recoverable, writing into a running rekordbox is not.
         """
+        # A playlist Spotify would not hand over has no tracks in its plan.
+        # Writing it would only leave an empty rekordbox playlist behind.
+        playlists = [playlist_plan for playlist_plan in plan.playlists if not playlist_plan.error]
+        if not playlists:
+            return []
+
         # Energy, Dance and Mood for the matched tracks, from what is already
         # cached. Nothing is fetched here: an import must not turn into a
         # thousand-track lookup nobody asked for.
@@ -348,12 +383,12 @@ class AppService:
         if self.tag_features_on_sync():
             spotify_ids = [
                 track_plan.track.id
-                for playlist_plan in plan.playlists
+                for playlist_plan in playlists
                 for track_plan in playlist_plan.tracks
                 if track_plan.band is Band.ACCEPT and track_plan.content_id
             ]
             cached = self.cache.get_features(spotify_ids)
-            for playlist_plan in plan.playlists:
+            for playlist_plan in playlists:
                 levels: dict[str, dict[str, int]] = {}
                 for track_plan in playlist_plan.tracks:
                     if track_plan.band is not Band.ACCEPT or not track_plan.content_id:
@@ -363,7 +398,7 @@ class AppService:
                         levels[str(track_plan.content_id)] = kinds
                 tag_plan.append(levels)
         else:
-            tag_plan = [{} for _ in plan.playlists]
+            tag_plan = [{} for _ in playlists]
 
         if progress:
             progress("Checking that rekordbox is closed")
@@ -375,7 +410,7 @@ class AppService:
         with RekordboxLibrary.open(self.db_path) as library:
             with library.transaction():
                 folder = library.ensure_folder(SPOTIFY_FOLDER)
-                for playlist_plan, levels in zip(plan.playlists, tag_plan):
+                for playlist_plan, levels in zip(playlists, tag_plan):
                     name = playlist_plan.playlist.name
                     if progress:
                         progress(f"Writing {name}")
@@ -414,7 +449,7 @@ class AppService:
         # describing a state that no longer exists.
         self.cache.clear_plans()
 
-        for playlist_plan, result in zip(plan.playlists, results):
+        for playlist_plan, result in zip(playlists, results):
             self.cache.record_sync(
                 playlist_plan.playlist.id,
                 added=result.added,

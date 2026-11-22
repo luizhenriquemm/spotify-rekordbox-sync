@@ -169,3 +169,24 @@ class TestFullSync:
         backups = list((tmp_path / "backups").glob("*.db"))
         assert backups, "expected a backup file"
         assert backups[0].stat().st_size > 0
+
+
+class TestFailedPlaylistIsNotWritten:
+    def test_apply_skips_a_playlist_that_could_not_be_read(self, service, db_copy):
+        from rbsync.sync import PlaylistPlan, SyncPlan
+
+        svc, playlist, owned, missing = service
+        good = svc.plan([playlist.id]).playlists[0]
+        failed = PlaylistPlan(
+            playlist=SpotifyPlaylist(id="pl-404", name="rbsync unreadable", track_count=30),
+            error="Spotify does not share this playlist with apps (it answers 404).",
+        )
+
+        results = svc.apply(SyncPlan(playlists=[failed, good]))
+
+        assert [r.playlist_name for r in results] == [playlist.name]
+        with RekordboxLibrary.open(db_copy) as library:
+            folder = library.find_playlist(SPOTIFY_FOLDER, parent_id="root")
+            assert library.find_playlist("rbsync unreadable", parent_id=folder.id) is None
+            assert library.find_playlist(playlist.name, parent_id=folder.id) is not None
+        assert all(entry.playlist_id != "pl-404" for entry in svc.history())

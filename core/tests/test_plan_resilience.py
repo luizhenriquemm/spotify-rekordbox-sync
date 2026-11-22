@@ -91,3 +91,63 @@ class TestForbiddenPlaylist:
         ok = next(p for p in plan.playlists if p.playlist.id == "ok")
         assert ok.to_add == ["rb1"]
         assert ok.error is None
+
+
+def _status_error(code: int):
+    import httpx
+
+    request = httpx.Request("GET", "https://api.spotify.com/v1/playlists/x/items")
+    return httpx.HTTPStatusError(
+        f"{code}", request=request, response=httpx.Response(code, request=request),
+    )
+
+
+class FailingSpotify(PartlyForbiddenSpotify):
+    """"denied" fails with whatever error the test sets."""
+
+    error: Exception
+
+    def playlist_tracks(self, playlist_id):
+        if playlist_id == "denied":
+            raise self.error
+        return super().playlist_tracks(playlist_id)
+
+
+@pytest.fixture
+def failing(service, monkeypatch):
+    client = FailingSpotify()
+    monkeypatch.setattr(AppService, "spotify", lambda self: client)
+    return client
+
+
+class TestOtherSpotifyErrors:
+    """Only 403 used to be caught; any other error ended the whole plan.
+
+    Spotify answers 404 for its own algorithmic playlists (Discover Weekly and
+    the like) and has the odd 5xx; neither may sink the other playlists.
+    """
+
+    @pytest.mark.parametrize("code", [404, 500, 502, 503])
+    def test_status_error_on_one_playlist_is_reported_not_raised(self, service, failing, code):
+        failing.error = _status_error(code)
+        plan = service.plan(["ok", "denied"])
+        ok = next(p for p in plan.playlists if p.playlist.id == "ok")
+        bad = next(p for p in plan.playlists if p.playlist.id == "denied")
+        assert ok.to_add == ["rb1"]
+        assert bad.error and bad.tracks == [] and bad.to_add == []
+
+    def test_network_error_on_one_playlist_is_reported_not_raised(self, service, failing):
+        import httpx
+
+        failing.error = httpx.ConnectError("connection reset")
+        plan = service.plan(["ok", "denied"])
+        bad = next(p for p in plan.playlists if p.playlist.id == "denied")
+        assert bad.error
+
+    def test_expired_login_still_stops_the_plan(self, service, failing):
+        # Every playlist would fail the same way; the UI must ask to log in.
+        import httpx
+
+        failing.error = _status_error(401)
+        with pytest.raises(httpx.HTTPStatusError):
+            service.plan(["ok", "denied"])
