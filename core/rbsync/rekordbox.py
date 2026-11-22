@@ -574,11 +574,20 @@ class RekordboxLibrary:
             )
         return nodes
 
-    def find_playlist(self, name: str, parent_id: str | None = None) -> RbPlaylist | None:
+    def find_playlist(
+        self, name: str, parent_id: str | None = None, attribute: int | None = None,
+    ) -> RbPlaylist | None:
+        """The first playlist with this name, optionally under ``parent_id``.
+
+        ``attribute`` restricts the kind (ATTR_FOLDER, ATTR_PLAYLIST): a folder
+        and a playlist may share a name, and writing to the wrong kind fails.
+        """
         for playlist in self._db.get_playlist().all():
             if (playlist.Name or "") != name:
                 continue
             if parent_id is not None and str(playlist.ParentID or "root") != str(parent_id):
+                continue
+            if attribute is not None and _as_int(playlist.Attribute) != attribute:
                 continue
             return RbPlaylist(
                 id=str(playlist.ID),
@@ -597,7 +606,7 @@ class RekordboxLibrary:
 
     def ensure_folder(self, name: str = SPOTIFY_FOLDER) -> RbPlaylist:
         """Return the named top-level playlist folder, creating it if absent."""
-        existing = self.find_playlist(name, parent_id="root")
+        existing = self.find_playlist(name, parent_id="root", attribute=ATTR_FOLDER)
         if existing is not None:
             return existing
         created = self._db.create_playlist_folder(name)
@@ -607,7 +616,7 @@ class RekordboxLibrary:
 
     def ensure_playlist(self, name: str, parent_id: str) -> RbPlaylist:
         """Return the named playlist under ``parent_id``, creating it if absent."""
-        existing = self.find_playlist(name, parent_id=parent_id)
+        existing = self.find_playlist(name, parent_id=parent_id, attribute=ATTR_PLAYLIST)
         if existing is not None:
             return existing
         created = self._db.create_playlist(name, parent=str(parent_id))

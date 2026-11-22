@@ -21,6 +21,8 @@ from .features import ReccoBeatsClient, resolve_spotify_track, tag_levels
 from .matcher import Band, MatchConfig, TrackIndex
 from .models import Coverage, SpotifyPlaylist, SpotifyTrack
 from .rekordbox import (
+    ATTR_FOLDER,
+    ATTR_PLAYLIST,
     SPOTIFY_FOLDER,
     RekordboxLibrary,
     backup_database,
@@ -279,7 +281,7 @@ class AppService:
             all_playlists = {p.id: p for p in client.list_playlists()}
             plans: list[PlaylistPlan] = []
             with RekordboxLibrary.open(self.db_path) as library:
-                folder = library.find_playlist(SPOTIFY_FOLDER, parent_id="root")
+                folder = library.find_playlist(SPOTIFY_FOLDER, parent_id="root", attribute=ATTR_FOLDER)
                 for position, playlist_id in enumerate(playlist_ids, start=1):
                     playlist = all_playlists.get(playlist_id)
                     if playlist is None:
@@ -312,7 +314,7 @@ class AppService:
                         continue
                     existing: list[str] = []
                     if folder is not None:
-                        target = library.find_playlist(playlist.name, parent_id=folder.id)
+                        target = library.find_playlist(playlist.name, parent_id=folder.id, attribute=ATTR_PLAYLIST)
                         if target is not None:
                             existing = library.playlist_content_ids(target.id)
                     computed = plan_playlist(
@@ -590,7 +592,7 @@ class AppService:
         shows what rekordbox will really open.
         """
         with RekordboxLibrary.open(self.db_path) as library:
-            folder = library.find_playlist(SPOTIFY_FOLDER, parent_id="root")
+            folder = library.find_playlist(SPOTIFY_FOLDER, parent_id="root", attribute=ATTR_FOLDER)
             if folder is None:
                 return []
             playlists = [

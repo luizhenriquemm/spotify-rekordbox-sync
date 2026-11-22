@@ -185,3 +185,36 @@ class TestRemovalIsTransactional:
         ordered = sorted(songs, key=lambda s: s.TrackNo)
         assert [s.TrackNo for s in ordered] == [1, 2]
         assert [str(s.ContentID) for s in ordered] == content_ids[1:]
+
+
+class TestNameClashes:
+    """A folder and a playlist can share a name in rekordbox.
+
+    Matching on name alone picked the wrong kind, and pyrekordbox then refused
+    the write ("Parent does not exist or is not a folder" / "Playlist must be a
+    normal playlist"), failing every sync from then on. No commit needed.
+    """
+
+    @pytest.fixture
+    def uncommitted(self, db_copy):
+        lib = RekordboxLibrary.open(db_copy)
+        yield lib
+        lib.rollback()
+        lib.close()
+
+    def test_plain_playlist_named_spotify_is_not_taken_for_the_folder(self, uncommitted):
+        for existing in uncommitted._db.get_playlist(Name=SPOTIFY_FOLDER).all():
+            existing.Name = "renamed for this test"
+        decoy = uncommitted._db.create_playlist(SPOTIFY_FOLDER)
+        folder = uncommitted.ensure_folder(SPOTIFY_FOLDER)
+        assert folder.id != str(decoy.ID)
+        # And it is usable as a parent.
+        uncommitted.ensure_playlist("Works", folder.id)
+
+    def test_folder_with_a_playlist_name_is_not_written_to(self, uncommitted):
+        ids = [t.id for t in uncommitted.load_tracks() if t.title][:1]
+        folder = uncommitted.ensure_folder(SPOTIFY_FOLDER)
+        decoy = uncommitted._db.create_playlist_folder("Techno", parent=folder.id)
+        playlist = uncommitted.ensure_playlist("Techno", folder.id)
+        assert playlist.id != str(decoy.ID)
+        assert uncommitted.add_tracks(playlist.id, ids) == 1
