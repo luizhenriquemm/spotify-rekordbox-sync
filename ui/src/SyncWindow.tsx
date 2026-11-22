@@ -139,6 +139,7 @@ export default function SyncWindow() {
           state={applyState}
           onClose={() => setApplyState(null)}
           onReveal={(path) => void revealPath(path)}
+          logPath={status?.log_path}
         />
       )}
     </div>

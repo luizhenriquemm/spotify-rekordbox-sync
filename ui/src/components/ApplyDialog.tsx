@@ -168,9 +168,10 @@ export function ApplyDialog({ state, onClose, onReveal, logPath }: Props) {
             <h2>The sync did not finish</h2>
             <p className="hint warn">{state.error}</p>
             <p className="hint">
-              Nothing was written. An Apply is all-or-nothing, so rekordbox is exactly as
-              it was before you pressed it. The log has the details if this keeps
-              happening.
+              An Apply is all-or-nothing: when it fails while writing, everything it wrote
+              is rolled back and rekordbox stays as it was. Open <strong>In rekordbox</strong>{" "}
+              to be sure, and <strong>Backups</strong> if you want to go back. The log has
+              the details.
             </p>
             <div className="modal-actions">
               {logPath && (
