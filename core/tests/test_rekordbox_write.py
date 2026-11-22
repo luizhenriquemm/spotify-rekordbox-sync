@@ -218,3 +218,20 @@ class TestNameClashes:
         playlist = uncommitted.ensure_playlist("Techno", folder.id)
         assert playlist.id != str(decoy.ID)
         assert uncommitted.add_tracks(playlist.id, ids) == 1
+
+
+class TestTagsForDeletedTracks:
+    def test_no_tag_rows_for_a_track_that_no_longer_exists(self, db_copy):
+        lib = RekordboxLibrary.open(db_copy)
+        try:
+            real = [t.id for t in lib.load_tracks() if t.title][0]
+            changed = lib.set_feature_tags({
+                "999999999999": {"Energy": 5},
+                real: {"Energy": 5},
+            })
+            assert changed == 1
+            orphans = lib._db.get_my_tag_songs(ContentID="999999999999").all()
+            assert orphans == []
+        finally:
+            lib.rollback()
+            lib.close()

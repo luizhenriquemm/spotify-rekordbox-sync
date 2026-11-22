@@ -490,6 +490,21 @@ class RekordboxLibrary:
             for content_id, kinds in levels.items()
         }
         wanted = {cid: kinds for cid, kinds in wanted.items() if kinds}
+        if wanted:
+            # A plan can name tracks deleted from rekordbox since; tagging them
+            # would leave tag rows pointing at nothing.
+            ids = list(wanted)
+            present: set[str] = set()
+            # In chunks: SQLite caps the number of bound variables per query,
+            # and an energy scan passes the whole collection.
+            for start in range(0, len(ids), 900):
+                present.update(
+                    str(row[0])
+                    for row in self._db.query(tables.DjmdContent.ID)
+                    .filter(tables.DjmdContent.ID.in_(ids[start:start + 900]))
+                    .all()
+                )
+            wanted = {cid: kinds for cid, kinds in wanted.items() if cid in present}
         if not wanted:
             return 0
 
