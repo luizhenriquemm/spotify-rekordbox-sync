@@ -97,6 +97,7 @@ export interface Status {
   client_id_set: boolean;
   client_id_is_bundled: boolean;
   selected_playlists: string[];
+  log_path?: string;
 }
 
 export interface Settings {

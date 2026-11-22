@@ -127,6 +127,7 @@ class AppService:
             "client_id_set": bool(self.client_id()),
             "client_id_is_bundled": not (self.cache.get_setting(SETTING_CLIENT_ID, "") or "").strip(),
             "selected_playlists": self.cache.get_selected_playlists(),
+            "log_path": str(paths.log_path()),
         }
 
     def _safe_db_path(self) -> bool:

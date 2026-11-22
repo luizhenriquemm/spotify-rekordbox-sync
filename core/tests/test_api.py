@@ -45,6 +45,12 @@ class TestSettings:
         assert call(server, "settings.get")["result"]["clientId"] == "abc123"
 
 
+class TestStatus:
+    def test_status_names_the_log_file(self, server, tmp_path):
+        # The failure dialog offers "Show log", so the UI needs the path.
+        assert call(server, "status")["result"]["log_path"] == str(tmp_path / "logs" / "core.log")
+
+
 class TestSelection:
     def test_selection_defaults_to_empty(self, server):
         assert call(server, "status")["result"]["selected_playlists"] == []

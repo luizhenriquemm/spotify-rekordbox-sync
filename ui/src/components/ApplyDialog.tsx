@@ -12,6 +12,8 @@ interface Props {
   state: ApplyState;
   onClose: () => void;
   onReveal: (path: string) => void;
+  /** The core's log file, offered when the sync fails. */
+  logPath?: string;
 }
 
 /**
@@ -22,7 +24,7 @@ interface Props {
  * while it runs, and afterwards states exactly what was written and where the
  * backup went, so the result is never something you have to go looking for.
  */
-export function ApplyDialog({ state, onClose, onReveal }: Props) {
+export function ApplyDialog({ state, onClose, onReveal, logPath }: Props) {
   const added = state.results.reduce((sum, entry) => sum + entry.added, 0);
   const removed = state.results.reduce((sum, entry) => sum + entry.removed, 0);
   // Shown separately: without it "in rekordbox" plus "missing" falls short of
@@ -166,12 +168,16 @@ export function ApplyDialog({ state, onClose, onReveal }: Props) {
             <h2>The sync did not finish</h2>
             <p className="hint warn">{state.error}</p>
             <p className="hint">
-              Each playlist is written in a single transaction, so no playlist is left
-              half-written. But if the failure happened partway through, earlier playlists
-              may already have landed — open <strong>In rekordbox</strong> to see what is
-              actually there, and <strong>Backups</strong> to go back if you want to.
+              Nothing was written. An Apply is all-or-nothing, so rekordbox is exactly as
+              it was before you pressed it. The log has the details if this keeps
+              happening.
             </p>
             <div className="modal-actions">
+              {logPath && (
+                <button className="ghost" onClick={() => onReveal(logPath)}>
+                  Show log
+                </button>
+              )}
               <button className="primary" onClick={onClose}>
                 Close
               </button>

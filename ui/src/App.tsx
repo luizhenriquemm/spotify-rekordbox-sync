@@ -656,6 +656,7 @@ export default function App() {
         <ApplyDialog
           state={applyState}
           onClose={() => setApplyState(null)}
+          logPath={status?.log_path}
           onReveal={(path) => {
             void revealPath(path);
           }}
