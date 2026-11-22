@@ -24,6 +24,7 @@ from typing import Callable
 import psutil
 
 from .cache import Cache
+from .id3 import read_text_frame
 from .keys import key_name
 from .tools import ToolMissing, last_line
 from .transcode import encode_mp3_lowq, measure_audio_kbps, mp3_bitrate_for
@@ -87,6 +88,26 @@ def spotdl_command(cfg: DownloadConfig, url: str, out_dir: Path, fmt: str = "opu
     if cfg.client_id and cfg.client_secret:
         cmd += ["--client-id", cfg.client_id, "--client-secret", cfg.client_secret]
     return cmd
+
+
+
+def _same_recording(existing: Path, isrc: str) -> bool:
+    """Whether a file already at the target name is this track.
+
+    Kept (and recorded) when it is, or when there is no way to tell. Two
+    Spotify tracks can share "Artist - Title", an intro on two albums say, and
+    only differing ISRCs show that the file there is another recording.
+    """
+    theirs = read_text_frame(existing, "TSRC")
+    return not (isrc and theirs) or theirs.strip().upper() == isrc.strip().upper()
+
+
+def _free_name(folder: Path, stem: str) -> Path:
+    """``<stem> (2).mp3``, ``(3)``, ... : the first name not taken in ``folder``."""
+    number = 2
+    while (folder / f"{stem} ({number}).mp3").exists():
+        number += 1
+    return folder / f"{stem} ({number}).mp3"
 
 
 def is_rate_limited(output: str) -> bool:
@@ -373,6 +394,8 @@ class Downloader:
             if job.cancel.is_set():
                 raise _Cancelled
             final = target_dir / f"{source.stem}.mp3"
+            if final.exists() and not _same_recording(final, job.track.isrc):
+                final = _free_name(target_dir, source.stem)
             if not final.exists():
                 shutil.move(str(encoded), str(final))
             job.note = f"mp3 {kbps} kbps from {source.suffix.lstrip('.').lower()} {round(measured)} kbps"

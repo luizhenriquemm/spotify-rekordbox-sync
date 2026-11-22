@@ -99,3 +99,41 @@ def test_other_tag_versions_are_left_alone(tmp_path):
     path.write_bytes(original)
     fix_tag(path)
     assert path.read_bytes() == original
+
+
+def _tag(version: int, frames: list[tuple[str, bytes]]) -> bytes:
+    from rbsync.id3 import _to_syncsafe
+
+    payload = b""
+    for frame_id, body in frames:
+        size = _to_syncsafe(len(body)) if version == 4 else len(body).to_bytes(4, "big")
+        payload += frame_id.encode("latin-1") + size + b"\0\0" + body
+    return b"ID3" + bytes([version, 0, 0]) + _to_syncsafe(len(payload)) + payload
+
+
+class TestReadTextFrame:
+    def test_reads_isrc_from_v23(self, tmp_path):
+        from rbsync.id3 import read_text_frame, text_frame
+
+        path = tmp_path / "a.mp3"
+        path.write_bytes(_tag(3, [("TIT2", text_frame("Intro")), ("TSRC", text_frame("GBAAA0000001"))]) + b"audio")
+        assert read_text_frame(path, "TSRC") == "GBAAA0000001"
+
+    def test_reads_isrc_from_v24_as_apple_music_writes_it(self, tmp_path):
+        from rbsync.id3 import read_text_frame
+
+        utf16 = b"\x01" + "USA2P2313725".encode("utf-16")
+        path = tmp_path / "a.mp3"
+        path.write_bytes(_tag(4, [("TIT2", b"\x03Girl K"), ("TSRC", utf16)]) + b"audio")
+        assert read_text_frame(path, "TSRC") == "USA2P2313725"
+
+    def test_absent_frame_or_no_tag_is_none(self, tmp_path):
+        from rbsync.id3 import read_text_frame, text_frame
+
+        tagged = tmp_path / "a.mp3"
+        tagged.write_bytes(_tag(3, [("TIT2", text_frame("Intro"))]) + b"audio")
+        bare = tmp_path / "b.mp3"
+        bare.write_bytes(b"audio only")
+        assert read_text_frame(tagged, "TSRC") is None
+        assert read_text_frame(bare, "TSRC") is None
+        assert read_text_frame(tmp_path / "missing.mp3", "TSRC") is None

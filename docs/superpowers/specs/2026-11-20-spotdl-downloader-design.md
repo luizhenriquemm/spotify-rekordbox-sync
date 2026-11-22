@@ -278,7 +278,8 @@ and alongside plan/apply.
    for them. The source file is deleted afterwards.
 5. Verify exactly one audio file appeared, move it into the target folder
    (if a file with that name already exists there, keep it and record that
-   path), record the result. This is the "after download" step where the
+   path, unless both ISRCs are known and differ: then it is another recording
+   with the same name, saved as `<name> (2).mp3`), record the result. This is the "after download" step where the
    later Music phase hooks in.
 
 ### Remembering downloads

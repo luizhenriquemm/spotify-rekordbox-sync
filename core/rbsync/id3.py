@@ -176,3 +176,31 @@ def _front_cover(body: bytes) -> bytes:
     if mime_end < 0 or mime_end + 1 >= len(body) or body[mime_end + 1] != 0:
         return body
     return body[:mime_end + 1] + bytes([_FRONT_COVER]) + body[mime_end + 2:]
+
+
+def read_text_frame(path: Path, frame_id: str) -> str | None:
+    """The text of one T*** frame of an ID3v2.3 or v2.4 tag, or None.
+
+    Reads only the tag at the start of the file. v2.4 matters because Apple
+    Music rewrites tags as v2.4 when it imports a file. Unsynchronised tags
+    and extended headers are not parsed (None): rare, and only a lookup.
+    """
+    try:
+        with open(path, "rb") as handle:
+            header = handle.read(10)
+            if len(header) < 10 or header[:3] != b"ID3" or header[3] not in (3, 4) or header[5] & 0xC0:
+                return None
+            data = handle.read(_syncsafe(header[6:10]))
+    except OSError:
+        return None
+
+    v24 = header[3] == 4
+    pos = 0
+    while pos + 10 <= len(data) and data[pos:pos + 4].strip(b"\0"):
+        raw = data[pos + 4:pos + 8]
+        size = _syncsafe(raw) if v24 else int.from_bytes(raw, "big")
+        body = data[pos + 10:pos + 10 + size]
+        if data[pos:pos + 4].decode("latin-1") == frame_id and body:
+            return _text_value(body).strip("\0").strip() or None
+        pos += 10 + size
+    return None

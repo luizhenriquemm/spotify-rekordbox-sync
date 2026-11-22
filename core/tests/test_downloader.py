@@ -569,3 +569,42 @@ def test_encode_without_cached_features_fills_nothing(env):
     d.enqueue([track()])
     wait_all_terminal(d)
     assert encoder.tags == [("", {})]
+
+
+def _file_with_isrc(path, isrc):
+    from rbsync.id3 import _to_syncsafe, text_frame
+
+    body = text_frame(isrc)
+    frame = b"TSRC" + len(body).to_bytes(4, "big") + b"\0\0" + body
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"ID3\x03\x00\x00" + _to_syncsafe(len(frame)) + frame + b"old audio")
+
+
+def test_same_name_but_different_recording_is_saved_alongside(env):
+    # Two Spotify tracks can share "Artist - Title" (an intro on two albums, a
+    # single and its album version). The second must not be linked to the first.
+    import dataclasses
+
+    existing = env.folder / "Warmup" / "Artist - Title.mp3"
+    _file_with_isrc(existing, "GBAAA0000001")
+    d = env(writes_file())
+    d.enqueue([dataclasses.replace(track(), isrc="GBBBB0000002")])
+    wait_all_terminal(d)
+
+    second = env.folder / "Warmup" / "Artist - Title (2).mp3"
+    assert second.exists()
+    assert existing.read_bytes().endswith(b"old audio")
+    assert env.cache.get_downloads(["sp1"])["sp1"].path == str(second)
+
+
+def test_same_name_and_same_recording_keeps_the_existing_file(env):
+    import dataclasses
+
+    existing = env.folder / "Warmup" / "Artist - Title.mp3"
+    _file_with_isrc(existing, "GBAAA0000001")
+    d = env(writes_file())
+    d.enqueue([dataclasses.replace(track(), isrc="GBAAA0000001")])
+    wait_all_terminal(d)
+
+    assert [p.name for p in existing.parent.iterdir()] == [existing.name]
+    assert env.cache.get_downloads(["sp1"])["sp1"].path == str(existing)
