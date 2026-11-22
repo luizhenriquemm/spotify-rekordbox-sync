@@ -110,7 +110,9 @@ def _target_playlist(
     linked = links.get(playlist.id)
     if linked:
         found = library.playlist_by_id(linked)
-        if found is not None:
+        # Moved out of the Spotify folder means the user took it over (to keep
+        # a snapshot, say): leave it alone, as moving always did.
+        if found is not None and str(found.parent_id) == str(folder_id):
             return found
     taken = {rb_id for spotify_id, rb_id in links.items() if spotify_id != playlist.id}
     number = 1
@@ -352,6 +354,12 @@ class AppService:
                                 progress(f"[{position}/{len(playlist_ids)}] {playlist.name} (stored)")
                             try:
                                 plans.append(plan_from_json(stored.payload))
+                                if folder is not None:
+                                    # Claim its target, so a same-named playlist
+                                    # planned after it does not claim it too.
+                                    reused = _target_playlist(library, folder.id, playlist, links, create=False)
+                                    if reused is not None:
+                                        links[playlist.id] = reused.id
                                 continue
                             except Exception:  # noqa: BLE001
                                 log.warning("stored plan unusable for %s", playlist_id)
@@ -380,6 +388,9 @@ class AppService:
                     if folder is not None:
                         target = _target_playlist(library, folder.id, playlist, links, create=False)
                         if target is not None:
+                            # As apply does, so a same-named playlist later in
+                            # this plan sees it taken and plans for "(2)".
+                            links[playlist.id] = target.id
                             existing = library.playlist_content_ids(target.id)
                     computed = plan_playlist(
                         playlist, tracks, self.index, self.cache, existing,
@@ -484,6 +495,16 @@ class AppService:
         except Exception:  # noqa: BLE001 - advisory; the write already succeeded
             log.warning("could not verify the rekordbox playlist tree", exc_info=True)
 
+        # rekordbox is written and committed. Failing from here on would tell
+        # the user nothing changed, so bookkeeping errors are logged instead.
+        try:
+            self._record_apply(playlists, links, results)
+        except Exception:  # noqa: BLE001
+            log.exception("sync was written to rekordbox, but recording it failed")
+        return results
+
+    def _record_apply(self, playlists, links: dict[str, str], results: list[ApplyResult]) -> None:
+        """Bookkeeping after a committed Apply: links, stored plans, history."""
         # Remembered only now the write is committed: a rolled-back Apply must
         # not leave links to playlists that were never created.
         self.cache.link_playlists(
@@ -504,7 +525,6 @@ class AppService:
                 playlist_name=result.playlist_name,
                 backup_path=result.backup_path,
             )
-        return results
 
     def history(self, playlist_id: str | None = None, limit: int = 50) -> list:
         """Past syncs, newest first."""

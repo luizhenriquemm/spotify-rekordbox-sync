@@ -263,3 +263,60 @@ class TestPlaylistIdentity:
         with pytest.raises(RuntimeError):
             svc.apply(plan)
         assert svc.cache.get_playlist_links() == {}
+
+
+class TestAfterCommit:
+    def test_bookkeeping_failure_after_commit_does_not_report_a_failed_sync(
+        self, service, db_copy, monkeypatch,
+    ):
+        # rekordbox is already written at that point; calling it a failure
+        # would tell the user nothing changed when it did.
+        svc, playlist, _, _ = service
+        plan = svc.plan([playlist.id])
+        monkeypatch.setattr(svc.cache, "record_sync",
+                            lambda *a, **k: (_ for _ in ()).throw(OSError("disk full")))
+        results = svc.apply(plan)
+        assert results and results[0].added > 0
+        assert playlist.name in _folder_playlists(db_copy)
+
+
+class TestPlaylistIdentityEdges:
+    def test_twins_onto_a_playlist_0_4_0_merged_plan_like_they_apply(
+        self, service, db_copy, monkeypatch,
+    ):
+        # 0.4.0 merged same-named playlists into one; links start empty.
+        svc, _, owned, _ = service
+        ids = [svc.index.search(t)[0].track.id for t in owned[:4]]
+        with RekordboxLibrary.open(db_copy) as library:
+            with library.transaction():
+                folder = library.ensure_folder(SPOTIFY_FOLDER)
+                merged = library.ensure_playlist("rbsync twin", folder.id)
+                library.add_tracks(merged.id, ids)
+        a = SpotifyPlaylist(id="pl-a", name="rbsync twin", track_count=2)
+        b = SpotifyPlaylist(id="pl-b", name="rbsync twin", track_count=2)
+        _spotify_with(monkeypatch, [a, b], {"pl-a": owned[:2], "pl-b": owned[2:4]})
+
+        plan = svc.plan(["pl-a", "pl-b"])
+        assert len(plan.playlists[1].to_add) == 2  # "(2)" starts empty
+        svc.apply(plan)
+
+        landed = _folder_playlists(db_copy)
+        assert landed["rbsync twin (2)"] == ids[2:4]
+
+    def test_playlist_moved_out_of_the_spotify_folder_is_left_alone(
+        self, service, db_copy, monkeypatch,
+    ):
+        svc, playlist, _, _ = service
+        svc.apply(svc.plan([playlist.id]))
+        moved_id = svc.cache.get_playlist_links()[playlist.id]
+        with RekordboxLibrary.open(db_copy) as library:
+            with library.transaction():
+                library._db.get_playlist(ID=moved_id).ParentID = "root"
+                before = library.playlist_content_ids(moved_id)
+
+        svc.apply(svc.plan([playlist.id], force=True))
+
+        with RekordboxLibrary.open(db_copy) as library:
+            assert library.playlist_content_ids(moved_id) == before
+        assert playlist.name in _folder_playlists(db_copy)
+        assert svc.cache.get_playlist_links()[playlist.id] != moved_id
