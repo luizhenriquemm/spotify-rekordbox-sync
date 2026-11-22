@@ -504,6 +504,13 @@ class AppService:
         self.cache.clear_plans()
         self._index = None
         self._track_count = 0
+        # Backups hold the database only. Playlists the restore brought back
+        # are missing from masterPlaylists6.xml, so rekordbox would not show
+        # them; put them back in the tree.
+        try:
+            self.repair_playlist_tree()
+        except Exception:  # noqa: BLE001 - advisory; the restore itself succeeded
+            log.warning("could not repair the playlist tree after restore", exc_info=True)
         return {"restored": str(restored), "from": str(candidate)}
 
     # --- file checks -------------------------------------------------------

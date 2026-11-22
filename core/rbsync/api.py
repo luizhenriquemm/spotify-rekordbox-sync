@@ -231,7 +231,10 @@ def build_server(service: AppService | None = None, out=None) -> RpcServer:
         if not path:
             raise RuntimeError("path is required")
         server.progress("Restoring rekordbox library")
-        return service.restore_backup(str(path))
+        result = service.restore_backup(str(path))
+        # A plan held from before describes a library that no longer exists.
+        state["plan"] = None
+        return result
 
     def rekordbox_tree(**_):
         """The full rekordbox playlist tree, not just the Spotify folder."""

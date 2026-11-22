@@ -187,6 +187,25 @@ class TestServiceGuards:
         service.restore_backup(created["path"])
         assert service.db_path.read_bytes() == b"live library"
 
+    def test_restore_puts_restored_playlists_back_in_the_tree(self, service, monkeypatch):
+        # Backups hold master.db only. A backup from before a playlist was
+        # deleted brings the row back but not its masterPlaylists6.xml entry,
+        # and rekordbox does not show it until the tree is repaired.
+        repaired = []
+        monkeypatch.setattr(type(service), "repair_playlist_tree",
+                            lambda self: repaired.append(True) or {"registered": 1})
+        created = service.create_backup()
+        service.restore_backup(created["path"])
+        assert repaired == [True]
+
+    def test_restore_survives_a_failing_tree_repair(self, service, monkeypatch):
+        def broken(self):
+            raise RuntimeError("cannot open")
+
+        monkeypatch.setattr(type(service), "repair_playlist_tree", broken)
+        created = service.create_backup()
+        assert service.restore_backup(created["path"])["from"] == created["path"]
+
     def test_creating_a_backup_lists_it(self, service):
         service.create_backup()
         assert len(service.list_backups()) >= 1
