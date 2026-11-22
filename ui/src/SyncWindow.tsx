@@ -84,7 +84,9 @@ export default function SyncWindow() {
       error: null,
     });
     try {
-      if (!status?.tracks_indexed) await callViaMainWindow("library.load");
+      // Always re-read the collection, as the main window does: tracks imported
+      // into rekordbox since the last read would otherwise stay "missing".
+      await callViaMainWindow("library.load");
       const planned = await callViaMainWindow<SyncPlan>("sync.plan", {
         playlistIds: [...selected],
         force: true,
