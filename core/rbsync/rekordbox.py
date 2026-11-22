@@ -645,11 +645,33 @@ class RekordboxLibrary:
         targets = {str(cid) for cid in content_ids}
         if not targets:
             return 0
+        # Not pyrekordbox's remove_from_playlist: it commits halfway through,
+        # which would make an Apply that fails later only partly roll back.
+        songs = sorted(
+            self._db.get_playlist_songs(PlaylistID=str(playlist_id)).all(),
+            key=lambda song: song.TrackNo or 0,
+        )
         removed = 0
-        for song in self._db.get_playlist_songs(PlaylistID=str(playlist_id)).all():
+        kept = []
+        for song in songs:
             if str(song.ContentID) in targets:
-                self._db.remove_from_playlist(str(playlist_id), song)
+                self._db.delete(song)
                 removed += 1
+            else:
+                kept.append(song)
+        if not removed:
+            return 0
+
+        now = datetime.now()
+        moved = []
+        with self._db.registry.disabled():
+            for track_no, song in enumerate(kept, start=1):
+                if song.TrackNo != track_no:
+                    song.TrackNo = track_no
+                    song.updated_at = now
+                    moved.append(song)
+        if moved:
+            self._db.registry.on_move(moved)
         return removed
 
     def missing_from_xml(self) -> int:

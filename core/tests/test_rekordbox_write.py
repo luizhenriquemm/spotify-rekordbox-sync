@@ -141,3 +141,47 @@ class TestDeletedTracks:
 
         assert added == 2
         assert uncommitted.playlist_content_ids(playlist.id) == real
+
+
+class TestRemovalIsTransactional:
+    """pyrekordbox's remove_from_playlist commits halfway through itself.
+
+    Used inside an Apply, that made everything written before a removal stick
+    even when a later step failed and the rest was rolled back.
+    """
+
+    def test_failure_after_a_removal_rolls_everything_back(self, db_copy, rekordbox_closed):
+        lib = RekordboxLibrary.open(db_copy)
+        ids = [t.id for t in lib.load_tracks() if t.title][:3]
+        folder = lib.ensure_folder(SPOTIFY_FOLDER)
+        playlist = lib.ensure_playlist("Keep", folder.id)
+        lib.add_tracks(playlist.id, ids)
+        lib.commit()
+
+        with pytest.raises(RuntimeError):
+            with lib.transaction():
+                lib.ensure_playlist("Written before the failure", folder.id)
+                lib.remove_tracks(playlist.id, [ids[1]])
+                raise RuntimeError("a later playlist failed")
+        lib.close()
+
+        reopened = RekordboxLibrary.open(db_copy)
+        try:
+            assert reopened.find_playlist("Written before the failure", parent_id=folder.id) is None
+            assert reopened.playlist_content_ids(playlist.id) == ids
+        finally:
+            reopened.close()
+
+    def test_track_numbers_stay_contiguous_after_removal(self, library, content_ids):
+        folder = library.ensure_folder(SPOTIFY_FOLDER)
+        playlist = library.ensure_playlist("Renumber", folder.id)
+        library.add_tracks(playlist.id, content_ids)
+        library.commit()
+
+        assert library.remove_tracks(playlist.id, [content_ids[0]]) == 1
+        library.commit()
+
+        songs = library._db.get_playlist_songs(PlaylistID=str(playlist.id)).all()
+        ordered = sorted(songs, key=lambda s: s.TrackNo)
+        assert [s.TrackNo for s in ordered] == [1, 2]
+        assert [str(s.ContentID) for s in ordered] == content_ids[1:]
