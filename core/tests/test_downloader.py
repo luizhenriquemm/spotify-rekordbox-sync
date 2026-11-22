@@ -608,3 +608,17 @@ def test_same_name_and_same_recording_keeps_the_existing_file(env):
 
     assert [p.name for p in existing.parent.iterdir()] == [existing.name]
     assert env.cache.get_downloads(["sp1"])["sp1"].path == str(existing)
+
+
+def test_numbered_copy_of_this_recording_is_reused_not_duplicated(env):
+    import dataclasses
+
+    _file_with_isrc(env.folder / "Warmup" / "Artist - Title.mp3", "GBAAA0000001")
+    ours = env.folder / "Warmup" / "Artist - Title (2).mp3"
+    _file_with_isrc(ours, "GBBBB0000002")
+    d = env(writes_file())
+    d.enqueue([dataclasses.replace(track(), isrc="GBBBB0000002")])
+    wait_all_terminal(d)
+
+    assert not (env.folder / "Warmup" / "Artist - Title (3).mp3").exists()
+    assert env.cache.get_downloads(["sp1"])["sp1"].path == str(ours)

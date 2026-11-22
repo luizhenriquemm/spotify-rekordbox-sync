@@ -102,12 +102,18 @@ def _same_recording(existing: Path, isrc: str) -> bool:
     return not (isrc and theirs) or theirs.strip().upper() == isrc.strip().upper()
 
 
-def _free_name(folder: Path, stem: str) -> Path:
-    """``<stem> (2).mp3``, ``(3)``, ... : the first name not taken in ``folder``."""
+def _free_name(folder: Path, stem: str, isrc: str) -> Path:
+    """``<stem> (2).mp3``, ``(3)``, ...: a numbered copy of this recording if
+    there is one (same ISRC), else the first name not taken in ``folder``."""
     number = 2
-    while (folder / f"{stem} ({number}).mp3").exists():
+    while True:
+        candidate = folder / f"{stem} ({number}).mp3"
+        if not candidate.exists():
+            return candidate
+        theirs = read_text_frame(candidate, "TSRC")
+        if theirs and theirs.strip().upper() == isrc.strip().upper():
+            return candidate
         number += 1
-    return folder / f"{stem} ({number}).mp3"
 
 
 def is_rate_limited(output: str) -> bool:
@@ -395,7 +401,7 @@ class Downloader:
                 raise _Cancelled
             final = target_dir / f"{source.stem}.mp3"
             if final.exists() and not _same_recording(final, job.track.isrc):
-                final = _free_name(target_dir, source.stem)
+                final = _free_name(target_dir, source.stem, job.track.isrc)
             if not final.exists():
                 shutil.move(str(encoded), str(final))
             job.note = f"mp3 {kbps} kbps from {source.suffix.lstrip('.').lower()} {round(measured)} kbps"
