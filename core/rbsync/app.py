@@ -90,6 +90,40 @@ def _spotify_error_text(exc: Exception) -> str:
     return "Could not reach Spotify. Check your internet connection and try again."
 
 
+def _target_playlist(
+    library: RekordboxLibrary,
+    folder_id: str,
+    playlist: SpotifyPlaylist,
+    links: dict[str, str],
+    *,
+    create: bool,
+):
+    """The rekordbox playlist a Spotify playlist syncs into.
+
+    Found by the link recorded on an earlier sync, so a renamed Spotify
+    playlist keeps writing to the same place. Without a link (first sync, or
+    synced before links existed) by name inside the Spotify folder, skipping a
+    playlist another Spotify playlist is linked to: two playlists sharing a
+    name get "Name" and "Name (2)" instead of being merged. Returns None when
+    there is none yet and ``create`` is false.
+    """
+    linked = links.get(playlist.id)
+    if linked:
+        found = library.playlist_by_id(linked)
+        if found is not None:
+            return found
+    taken = {rb_id for spotify_id, rb_id in links.items() if spotify_id != playlist.id}
+    number = 1
+    while True:
+        name = playlist.name if number == 1 else f"{playlist.name} ({number})"
+        found = library.find_playlist(name, parent_id=folder_id, attribute=ATTR_PLAYLIST)
+        if found is None:
+            return library.ensure_playlist(name, folder_id) if create else None
+        if found.id not in taken:
+            return found
+        number += 1
+
+
 class AppService:
     def __init__(self, db_path: Path | None = None, cache: Cache | None = None) -> None:
         self._db_path = Path(db_path) if db_path else None
@@ -298,6 +332,7 @@ class AppService:
         client = self.spotify()
         try:
             all_playlists = {p.id: p for p in client.list_playlists()}
+            links = self.cache.get_playlist_links()
             plans: list[PlaylistPlan] = []
             with RekordboxLibrary.open(self.db_path) as library:
                 folder = library.find_playlist(SPOTIFY_FOLDER, parent_id="root", attribute=ATTR_FOLDER)
@@ -343,7 +378,7 @@ class AppService:
                         continue
                     existing: list[str] = []
                     if folder is not None:
-                        target = library.find_playlist(playlist.name, parent_id=folder.id, attribute=ATTR_PLAYLIST)
+                        target = _target_playlist(library, folder.id, playlist, links, create=False)
                         if target is not None:
                             existing = library.playlist_content_ids(target.id)
                     computed = plan_playlist(
@@ -407,14 +442,18 @@ class AppService:
             progress(f"Backed up to {backup.name}")
 
         results: list[ApplyResult] = []
+        links = self.cache.get_playlist_links()
         with RekordboxLibrary.open(self.db_path) as library:
             with library.transaction():
                 folder = library.ensure_folder(SPOTIFY_FOLDER)
                 for playlist_plan, levels in zip(playlists, tag_plan):
-                    name = playlist_plan.playlist.name
                     if progress:
-                        progress(f"Writing {name}")
-                    target = library.ensure_playlist(name, folder.id)
+                        progress(f"Writing {playlist_plan.playlist.name}")
+                    target = _target_playlist(
+                        library, folder.id, playlist_plan.playlist, links, create=True,
+                    )
+                    links[playlist_plan.playlist.id] = target.id
+                    name = target.name
                     added = library.add_tracks(target.id, playlist_plan.to_add)
                     removed = library.remove_tracks(target.id, playlist_plan.to_remove)
                     tagged = library.set_feature_tags(levels) if levels else 0
@@ -444,6 +483,12 @@ class AppService:
                     log.info("re-registered %d playlist(s) in the rekordbox tree", repaired)
         except Exception:  # noqa: BLE001 - advisory; the write already succeeded
             log.warning("could not verify the rekordbox playlist tree", exc_info=True)
+
+        # Remembered only now the write is committed: a rolled-back Apply must
+        # not leave links to playlists that were never created.
+        self.cache.link_playlists(
+            {playlist_plan.playlist.id: links[playlist_plan.playlist.id] for playlist_plan in playlists}
+        )
 
         # Applying changes the rekordbox library, so every stored plan is now
         # describing a state that no longer exists.

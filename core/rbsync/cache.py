@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 
 
 @dataclass(frozen=True, slots=True)
@@ -189,6 +189,11 @@ class Cache:
                 playlist_name TEXT NOT NULL DEFAULT '',
                 error         TEXT NOT NULL DEFAULT '',
                 created_at    TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS playlist_links (
+                spotify_id     TEXT PRIMARY KEY,
+                rb_playlist_id TEXT NOT NULL,
+                linked_at      TEXT NOT NULL
             );
             """
         )
@@ -502,6 +507,31 @@ class Cache:
                 row["content_id"]: (row["fingerprint"], row["spotify_id"])
                 for row in self._db.execute("SELECT content_id, fingerprint, spotify_id FROM resolutions")
             }
+
+    # --- playlist links ----------------------------------------------------
+
+    def get_playlist_links(self) -> dict[str, str]:
+        """Spotify playlist id -> the rekordbox playlist id it was written to."""
+        with self._lock:
+            rows = self._db.execute("SELECT spotify_id, rb_playlist_id FROM playlist_links").fetchall()
+        return {row["spotify_id"]: row["rb_playlist_id"] for row in rows}
+
+    def link_playlists(self, links: dict[str, str]) -> None:
+        if not links:
+            return
+        now = _now()
+        with self._lock:
+            self._db.executemany(
+                """
+                INSERT INTO playlist_links (spotify_id, rb_playlist_id, linked_at)
+                VALUES (?, ?, ?)
+                ON CONFLICT(spotify_id) DO UPDATE SET
+                    rb_playlist_id = excluded.rb_playlist_id,
+                    linked_at      = excluded.linked_at
+                """,
+                [(spotify_id, str(rb_id), now) for spotify_id, rb_id in links.items()],
+            )
+            self._db.commit()
 
     # --- downloads ---------------------------------------------------------
 

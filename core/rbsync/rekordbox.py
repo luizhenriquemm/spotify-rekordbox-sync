@@ -611,6 +611,17 @@ class RekordboxLibrary:
             )
         return None
 
+    def playlist_by_id(self, playlist_id: str) -> RbPlaylist | None:
+        """A normal playlist with this id, or None if gone or not a playlist."""
+        playlist = self._db.get_playlist(ID=str(playlist_id))
+        if playlist is None or _as_int(playlist.Attribute) != ATTR_PLAYLIST:
+            return None
+        return RbPlaylist(
+            id=str(playlist.ID),
+            name=playlist.Name or "",
+            parent_id=str(playlist.ParentID or "root"),
+        )
+
     def playlist_content_ids(self, playlist_id: str) -> list[str]:
         """Content ids in a playlist, in track order."""
         songs = self._db.get_playlist_songs(PlaylistID=str(playlist_id)).all()

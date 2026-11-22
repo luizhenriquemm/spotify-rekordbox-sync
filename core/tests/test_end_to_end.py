@@ -190,3 +190,76 @@ class TestFailedPlaylistIsNotWritten:
             assert library.find_playlist("rbsync unreadable", parent_id=folder.id) is None
             assert library.find_playlist(playlist.name, parent_id=folder.id) is not None
         assert all(entry.playlist_id != "pl-404" for entry in svc.history())
+
+
+def _spotify_with(monkeypatch, playlists, tracks):
+    fake = FakeSpotify(playlists, tracks)
+    monkeypatch.setattr(AppService, "spotify", lambda self: fake)
+    return fake
+
+
+def _folder_playlists(db_copy):
+    with RekordboxLibrary.open(db_copy) as library:
+        folder = library.find_playlist(SPOTIFY_FOLDER, parent_id="root")
+        return {
+            p.name: library.playlist_content_ids(p.id)
+            for p in library.list_playlists()
+            if str(p.parent_id) == str(folder.id)
+        }
+
+
+class TestPlaylistIdentity:
+    """rekordbox playlists follow the Spotify playlist id, not its name."""
+
+    def test_two_spotify_playlists_with_one_name_stay_apart(self, service, db_copy, monkeypatch):
+        svc, _, owned, _ = service
+        a = SpotifyPlaylist(id="pl-a", name="rbsync twin", track_count=2)
+        b = SpotifyPlaylist(id="pl-b", name="rbsync twin", track_count=2)
+        _spotify_with(monkeypatch, [a, b], {"pl-a": owned[:2], "pl-b": owned[2:4]})
+
+        svc.apply(svc.plan(["pl-a", "pl-b"]))
+        svc.apply(svc.plan(["pl-a", "pl-b"]))  # a second run must not merge them either
+
+        landed = _folder_playlists(db_copy)
+        assert len(landed["rbsync twin"]) == 2
+        assert len(landed["rbsync twin (2)"]) == 2
+        assert set(landed["rbsync twin"]).isdisjoint(landed["rbsync twin (2)"])
+
+    def test_renamed_spotify_playlist_keeps_its_rekordbox_playlist(self, service, db_copy, monkeypatch):
+        svc, _, owned, _ = service
+        before = SpotifyPlaylist(id="pl-r", name="rbsync old name", track_count=2)
+        _spotify_with(monkeypatch, [before], {"pl-r": owned[:2]})
+        svc.apply(svc.plan(["pl-r"]))
+
+        after = SpotifyPlaylist(id="pl-r", name="rbsync new name", track_count=3)
+        _spotify_with(monkeypatch, [after], {"pl-r": owned[:3]})
+        plan = svc.plan(["pl-r"], force=True)
+        assert len(plan.playlists[0].to_add) == 1  # the two already there are seen
+        svc.apply(plan)
+
+        landed = _folder_playlists(db_copy)
+        assert "rbsync new name" not in landed
+        assert len(landed["rbsync old name"]) == 3
+
+    def test_playlist_synced_before_links_existed_is_adopted(self, service, db_copy, monkeypatch):
+        svc, playlist, owned, _ = service
+        with RekordboxLibrary.open(db_copy) as library:
+            with library.transaction():
+                folder = library.ensure_folder(SPOTIFY_FOLDER)
+                old = library.ensure_playlist(playlist.name, folder.id)
+                library.add_tracks(old.id, [svc.index.search(owned[0])[0].track.id])
+
+        svc.apply(svc.plan([playlist.id]))
+
+        landed = _folder_playlists(db_copy)
+        assert f"{playlist.name} (2)" not in landed
+        assert svc.cache.get_playlist_links()[playlist.id] == old.id
+
+    def test_rolled_back_apply_records_no_link(self, service, monkeypatch):
+        svc, playlist, _, _ = service
+        plan = svc.plan([playlist.id])
+        monkeypatch.setattr(RekordboxLibrary, "add_tracks",
+                            lambda self, *a: (_ for _ in ()).throw(RuntimeError("boom")))
+        with pytest.raises(RuntimeError):
+            svc.apply(plan)
+        assert svc.cache.get_playlist_links() == {}

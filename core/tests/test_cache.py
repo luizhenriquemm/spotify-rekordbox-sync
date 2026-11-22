@@ -307,3 +307,45 @@ class TestMigrationToV5:
         upgraded.remember_decision("sp2", "rb2", accepted=True, track_display="A - B")
         assert upgraded.get_decision("sp2").track_display == "A - B"
         upgraded.close()
+
+
+class TestPlaylistLinks:
+    """Which rekordbox playlist a Spotify playlist was written to.
+
+    Keyed by Spotify id, so a renamed playlist keeps writing to the same
+    rekordbox playlist and two playlists sharing a name stay apart.
+    """
+
+    def test_unknown_playlist_has_no_link(self, tmp_path):
+        from rbsync.cache import Cache
+
+        cache = Cache(tmp_path / "c.db")
+        assert cache.get_playlist_links() == {}
+        cache.close()
+
+    def test_links_round_trip_and_update(self, tmp_path):
+        from rbsync.cache import Cache
+
+        cache = Cache(tmp_path / "c.db")
+        cache.link_playlists({"sp1": "100", "sp2": "200"})
+        cache.link_playlists({"sp1": "101"})
+        assert cache.get_playlist_links() == {"sp1": "101", "sp2": "200"}
+        cache.close()
+
+    def test_existing_v6_cache_gains_the_table(self, tmp_path):
+        import sqlite3
+
+        from rbsync.cache import Cache
+
+        path = tmp_path / "old.db"
+        Cache(path).close()
+        db = sqlite3.connect(path)
+        db.execute("DROP TABLE IF EXISTS playlist_links")
+        db.execute("PRAGMA user_version=6")
+        db.commit()
+        db.close()
+
+        cache = Cache(path)
+        cache.link_playlists({"sp1": "100"})
+        assert cache.get_playlist_links() == {"sp1": "100"}
+        cache.close()
