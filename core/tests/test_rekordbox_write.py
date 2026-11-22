@@ -115,3 +115,29 @@ class TestTransaction:
 
         with RekordboxLibrary.open(db_copy) as lib:
             assert lib.find_playlist("Aborted") is None
+
+
+class TestDeletedTracks:
+    """A plan made earlier can name a track deleted from rekordbox since.
+
+    pyrekordbox's add_to_playlist dereferences the looked-up row and fails with
+    "'NoneType' object has no attribute 'ID'", which aborted the whole sync.
+    No commit here, so these run even while rekordbox is open.
+    """
+
+    @pytest.fixture
+    def uncommitted(self, db_copy):
+        lib = RekordboxLibrary.open(db_copy)
+        yield lib
+        lib.rollback()
+        lib.close()
+
+    def test_unknown_content_id_is_skipped_not_fatal(self, uncommitted):
+        real = [t.id for t in uncommitted.load_tracks() if t.title][:2]
+        folder = uncommitted.ensure_folder(SPOTIFY_FOLDER)
+        playlist = uncommitted.ensure_playlist("Stale plan", folder.id)
+
+        added = uncommitted.add_tracks(playlist.id, [real[0], "999999999999", real[1]])
+
+        assert added == 2
+        assert uncommitted.playlist_content_ids(playlist.id) == real

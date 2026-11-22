@@ -629,7 +629,13 @@ class RekordboxLibrary:
         for content_id in content_ids:
             if str(content_id) in present:
                 continue
-            self._db.add_to_playlist(str(playlist_id), str(content_id))
+            content = self._db.get_content(ID=str(content_id))
+            if content is None:
+                # Deleted from rekordbox since the plan was made. pyrekordbox
+                # would fail on it and take the whole sync down with it.
+                log.warning("skipping content %s: no longer in rekordbox", content_id)
+                continue
+            self._db.add_to_playlist(str(playlist_id), content)
             present.add(str(content_id))
             added += 1
         return added
