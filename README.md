@@ -289,6 +289,11 @@ time, and the backup that goes with it. See **History**, or:
 rbsync history --limit 20
 ```
 
+When something fails, the details are in a log file next to rbsync's other
+state: `~/Library/Application Support/rbsync/logs/core.log` on macOS,
+`%APPDATA%\rbsync\logs\core.log` on Windows. It is capped at 1 MB with three
+older copies kept. The sync error dialog has a **Show log** button.
+
 ## Command line
 
 The Python core works on its own:
